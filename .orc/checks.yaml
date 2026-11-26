@@ -1,0 +1,96 @@
+# The counter-api member's .orc/checks.yaml: orc's reference template
+# for a Go member (internal/bundle/reference/go/checks.yaml in the orc
+# repo), copied in and filled in with what is this member's own — the
+# module fetch for its two dependencies and the routes list.
+toolchain: go
+checks:
+  # Format on write: orc sends the Go files a write stores as
+  # the arguments and keeps what gofmt rewrote them to. Run as a check,
+  # it gets every Go file of the tree.
+  format:
+    run: gofmt -l -w "$@"
+    files: ["*.go"]
+  # Compiles everything, tests included, and runs no test, so a mutant
+  # that doesn't compile is told apart from one the tests kill.
+  build:
+    run: go build ./... && go test -count=1 -run '^$' ./...
+  # JUnit XML, from go test's own events.
+  test:
+    run: gotestsum --junitfile junit.xml -- -count=1 ./...
+    report: junit.xml
+  # The race detector, over the same suite as above: two goroutines
+  # touching one memory without a lock fail here, and the JUnit carries
+  # the reported pair. The detector needs cgo, whose C compiler the
+  # bundle carries as its zig command: configured in CC with musl as
+  # its target, it links the detector's runtime in static, the binary
+  # carrying its own libc — a check runs with only the bundle's root
+  # as its filesystem, where no host libc exists. This one check turns
+  # cgo on; every other check builds static, without it, as before.
+  race:
+    run: CGO_ENABLED=1 gotestsum --junitfile junit-race.xml -- -race -count=1 ./...
+    report: junit-race.xml
+  # LCOV of every package's statements, from Go's cover profile. It is
+  # written when a test fails too, since a failing test still covers
+  # lines; the check fails with it, and with a converter that fails, so a
+  # missing report never passes. It names no test, so a mutant runs
+  # against the whole suite. One section per test would narrow
+  # that, with a test check that honours ORC_SELECTED_TESTS.
+  coverage:
+    run: |
+      go test -count=1 -covermode=count -coverpkg=./... -coverprofile=cover.out ./... || failed=1
+      gcov2lcov -infile cover.out -outfile coverage.lcov || failed=1
+      test -z "$failed"
+    report: coverage.lcov
+  # The SBOM is not a check: on every verified tree orc itself runs the
+  # toolchain bundle's generator (cyclonedx-gomod) and reads the report
+  # it wrote, so no member declares an sbom check while its bundle
+  # carries the generator. An sbom check is a fallback only, and only
+  # for a toolchain whose bundle carries none.
+  # SARIF. A finding is the report's for G5 to judge, so it doesn't fail
+  # the check; a report that was not written does. gosec -quiet writes no
+  # report for a tree with no findings, so the check runs without it. A seeded lint or injection fault is caught by a finding at
+  # its lines; gosec's rules are security rules, so a member
+  # whose lint faults should be caught adds a linter that writes SARIF.
+  sast:
+    run: |
+      gosec -no-fail -fmt sarif -out gosec.sarif ./... >/dev/null
+      test -s gosec.sarif
+    report: gosec.sarif
+  # Every main package's main, as orc's JSON list of qualified symbols. A
+  # go list that fails fails the check, never a list written short.
+  # FILL IN: a member whose code is also entered some other way (a plugin,
+  # a handler found by reflection) adds those symbols to the list.
+  entrypoints:
+    run: |
+      mains=$(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./...) || exit 1
+      sep=
+      {
+        printf '['
+        for p in $mains; do
+          printf '%s"%s.main"' "$sep" "$p"
+          sep=,
+        done
+        printf ']\n'
+      } > entrypoints.json
+    report: entrypoints.json
+  # The member's routes, as orc's JSON list of {method, path, handler}.
+  # FILL IN: Go's routers can't all be listed the same way, so the member
+  # keeps its list in .orc/routes.json until the toolchain author replaces
+  # this with a script that derives it. The reviewer checks the list
+  # against the code. Without the file the check fails, and the
+  # member's routes are not valid output.
+  routes:
+    run: test -s .orc/routes.json
+    report: .orc/routes.json
+  # FILL IN, for a member that doesn't vendor its modules: uncomment to
+  # fetch them once per go.sum through the member's module allowlist,
+  # which the security role sets. The bundle points GOMODCACHE
+  # at .deps, so every other check reads what this one fetched.
+  # counter-api's own: its dependencies — go-chi/chi and stretchr/testify
+  # — are fetched once per go.sum; every other check reads .deps.
+  deps:
+    run: GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org go mod download
+    network: modules
+    cache:
+      key: [go.sum]
+      path: .deps

@@ -1,0 +1,7 @@
+[
+  {"method": "POST", "path": "/inc", "handler": "httpapi.(*api).inc"},
+  {"method": "GET", "path": "/tally", "handler": "httpapi.(*api).tally"},
+  {"method": "GET", "path": "/steps", "handler": "httpapi.(*api).steps"},
+  {"method": "GET", "path": "/healthz", "handler": "httpapi.(*api).healthz"},
+  {"method": "POST", "path": "/reset", "handler": "httpapi.(*api).reset"}
+]
